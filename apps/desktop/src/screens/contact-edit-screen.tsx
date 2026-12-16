@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ArrowRight, Plus, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowRight, PhoneCall, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { ContactInputSchema } from '@yanuka/validation';
 import type { z } from 'zod';
 import { PHONE_KINDS } from '@yanuka/types';
-import type { ContactInput, DuplicateCandidate } from '@yanuka/core';
+import { initials, type ContactInput, type DuplicateCandidate } from '@yanuka/core';
 import {
   Alert,
   AlertDescription,
@@ -19,6 +19,7 @@ import {
   CardHeader,
   CardTitle,
   Checkbox,
+  ContactAvatar,
   Form,
   FormControl,
   FormField,
@@ -89,6 +90,18 @@ const EMPTY: ContactInput = {
   organizations: [],
 };
 
+/** A new contact opens on an empty number, focused: the phone is entered first. */
+const EMPTY_CREATE: ContactFormValues = {
+  ...EMPTY,
+  phones: [{ kind: 'mobile', raw: '', label: null, isPrimary: true }],
+};
+
+/** The duplicate reason both repositories attach to a shared number. */
+const SAME_PHONE = 'אותו מספר טלפון';
+
+/** Enough digits to say a number is "the same" one (the repositories compare the last 7). */
+const hasCheckableNumber = (raw: string) => raw.replace(/\D/g, '').length >= 7;
+
 export interface ContactEditScreenProps {
   mode: 'create' | 'edit';
 }
@@ -100,6 +113,12 @@ export interface ContactEditScreenProps {
  * records worth the most here are the vague ones — "the electrician from
  * Antwerp, ask Adler" — and a form that insists on a phone number or a
  * structured first/last name would push exactly those out of the database.
+ *
+ * A new contact still starts on the phone field, because the number is the
+ * one thing that tells for sure whether this person is already in the
+ * archive: as soon as it matches a saved number, a warning under the field
+ * offers the existing contact ("האם התכוונת ל…?") before anything else is
+ * typed. It never blocks; "זה אדם אחר" dismisses it.
  */
 export function ContactEditScreen({ mode }: ContactEditScreenProps) {
   const { id } = useParams<{ id: string }>();
@@ -112,7 +131,7 @@ export function ContactEditScreen({ mode }: ContactEditScreenProps) {
 
   const form = useForm<ContactFormValues, unknown, ContactInput>({
     resolver: zodResolver(ContactInputSchema),
-    defaultValues: EMPTY,
+    defaultValues: mode === 'create' ? EMPTY_CREATE : EMPTY,
   });
 
   const phones = useFieldArray({ control: form.control, name: 'phones' });
@@ -161,14 +180,19 @@ export function ContactEditScreen({ mode }: ContactEditScreenProps) {
   const watchedPhones = form.watch('phones');
   const debouncedName = useDebouncedValue(watchedName ?? '', 400);
   const [duplicates, setDuplicates] = useState<DuplicateCandidate[]>([]);
+  const [dismissedPhoneMatches, setDismissedPhoneMatches] = useState<Set<string>>(new Set());
 
   // `watch` returns a fresh array on every render, so depending on it directly
   // would re-run the duplicate lookup continuously. The numbers themselves are
   // what the check actually reads, so a joined string is the stable dependency.
-  const phoneKey = (watchedPhones ?? []).map((phone) => phone.raw).join('|');
+  const phoneKey = useDebouncedValue(
+    (watchedPhones ?? []).map((phone) => phone.raw).join('|'),
+    300,
+  );
 
   useEffect(() => {
-    if (mode === 'edit' || debouncedName.trim().length < 2) {
+    const checkableNumber = phoneKey.split('|').some(hasCheckableNumber);
+    if (mode === 'edit' || (debouncedName.trim().length < 2 && !checkableNumber)) {
       setDuplicates([]);
       return;
     }
@@ -177,7 +201,7 @@ export function ContactEditScreen({ mode }: ContactEditScreenProps) {
     // still optional. Fill them in before crossing the repository boundary.
     const phonesForCheck = phoneKey
       .split('|')
-      .filter(Boolean)
+      .filter(hasCheckableNumber)
       .map((raw) => ({ kind: 'mobile' as const, raw, label: null, isPrimary: false }));
 
     void repository
@@ -190,6 +214,35 @@ export function ContactEditScreen({ mode }: ContactEditScreenProps) {
       cancelled = true;
     };
   }, [debouncedName, phoneKey, mode, repository, id]);
+
+  // A shared number is near-proof and belongs beside the number; a shared name
+  // alone is a hint and stays in the general notice above the form. The same
+  // person can come back twice (two matching numbers), so the list is unique.
+  const unique = (candidates: DuplicateCandidate[]) =>
+    candidates.filter(
+      (candidate, index) =>
+        candidates.findIndex((c) => c.contact.id === candidate.contact.id) === index,
+    );
+  const phoneMatches = unique(
+    duplicates.filter(
+      (candidate) =>
+        candidate.reasons.includes(SAME_PHONE) && !dismissedPhoneMatches.has(candidate.contact.id),
+    ),
+  );
+  const nameMatches = unique(
+    duplicates.filter((candidate) => !candidate.reasons.includes(SAME_PHONE)),
+  );
+
+  // The first number row exists before anything is typed; an untouched one is
+  // not a number, and should not fail validation on save.
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    const current = form.getValues('phones') ?? [];
+    const filled = current.filter((phone) => phone.raw.trim() !== '');
+    if (filled.length !== current.length) {
+      form.setValue('phones', filled);
+    }
+    return form.handleSubmit(onSubmit)(event);
+  };
 
   const onSubmit = async (values: ContactInput) => {
     try {
@@ -241,12 +294,12 @@ export function ContactEditScreen({ mode }: ContactEditScreenProps) {
         {mode === 'create' ? 'איש קשר חדש' : `עריכת ${existing?.displayName ?? ''}`}
       </h1>
 
-      {duplicates.length > 0 ? (
+      {nameMatches.length > 0 ? (
         <Alert>
           <TriangleAlert className="size-4" />
           <AlertTitle>ייתכן שאיש הקשר כבר קיים</AlertTitle>
           <AlertDescription className="space-y-1">
-            {duplicates.map((candidate) => (
+            {nameMatches.map((candidate) => (
               <Link
                 key={candidate.contact.id}
                 to={`/contacts/${candidate.contact.id}`}
@@ -263,68 +316,7 @@ export function ContactEditScreen({ mode }: ContactEditScreenProps) {
       ) : null}
 
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">שם</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2">
-              <FormField
-                control={form.control}
-                name="prefix"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>תואר</FormLabel>
-                    <FormControl>
-                      <Input placeholder="הרב, ר', ד״ר" {...field} value={field.value ?? ''} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="displayName"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>שם מלא *</FormLabel>
-                    <FormControl>
-                      <Input placeholder="שם האדם" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="firstName"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>שם פרטי</FormLabel>
-                    <FormControl>
-                      <Input {...field} value={field.value ?? ''} />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="lastName"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>שם משפחה</FormLabel>
-                    <FormControl>
-                      <Input {...field} value={field.value ?? ''} />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
-            </CardContent>
-          </Card>
-
+        <form onSubmit={submit} className="space-y-4">
           <Card>
             <CardHeader className="flex-row items-center justify-between">
               <CardTitle className="text-base">טלפונים</CardTitle>
@@ -387,7 +379,20 @@ export function ContactEditScreen({ mode }: ContactEditScreenProps) {
                         <FormControl>
                           {/* Typed exactly as remembered; normalization happens
                               on save and never rewrites what was entered. */}
-                          <Input className="numeric" placeholder="054-000-0000" {...rawField} />
+                          <Input
+                            placeholder="054-000-0000"
+                            inputMode="tel"
+                            autoFocus={mode === 'create' && index === 0}
+                            className={
+                              phoneMatches.length > 0
+                                ? 'numeric border-amber-400 focus-visible:ring-amber-300'
+                                : 'numeric'
+                            }
+                            aria-describedby={
+                              phoneMatches.length > 0 ? 'phone-duplicate-notice' : undefined
+                            }
+                            {...rawField}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -405,6 +410,76 @@ export function ContactEditScreen({ mode }: ContactEditScreenProps) {
                   </Button>
                 </div>
               ))}
+
+              {phoneMatches.length > 0 ? (
+                <PhoneMatchNotice
+                  matches={phoneMatches}
+                  onDismiss={(contactId) =>
+                    setDismissedPhoneMatches((current) => new Set(current).add(contactId))
+                  }
+                />
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">שם</CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-2">
+              <FormField
+                control={form.control}
+                name="prefix"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>תואר</FormLabel>
+                    <FormControl>
+                      <Input placeholder="הרב, ר', ד״ר" {...field} value={field.value ?? ''} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="displayName"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>שם מלא *</FormLabel>
+                    <FormControl>
+                      <Input placeholder="שם האדם" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="firstName"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>שם פרטי</FormLabel>
+                    <FormControl>
+                      <Input {...field} value={field.value ?? ''} />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="lastName"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>שם משפחה</FormLabel>
+                    <FormControl>
+                      <Input {...field} value={field.value ?? ''} />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
             </CardContent>
           </Card>
 
@@ -582,6 +657,76 @@ export function ContactEditScreen({ mode }: ContactEditScreenProps) {
           </div>
         </form>
       </Form>
+    </div>
+  );
+}
+
+/**
+ * "Did you mean…?" beside the number that matched. Each existing contact is
+ * shown with enough to recognise them (name, trade, city, their number) and
+ * two answers: go to that contact, or carry on because it is someone else.
+ */
+function PhoneMatchNotice({
+  matches,
+  onDismiss,
+}: {
+  matches: DuplicateCandidate[];
+  onDismiss: (contactId: string) => void;
+}) {
+  return (
+    <div
+      role="alert"
+      id="phone-duplicate-notice"
+      data-testid="phone-duplicate-notice"
+      className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100"
+    >
+      <div className="flex items-start gap-2">
+        <PhoneCall className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <div>
+          <p className="font-medium">ייתכן שהמספר הזה כבר קיים במערכת</p>
+          <p className="text-sm opacity-80">האם התכוונת ל…?</p>
+        </div>
+      </div>
+      <ul className="space-y-2">
+        {matches.map((candidate) => {
+          const contact = candidate.contact;
+          const details = [contact.profession, contact.city].filter(Boolean).join(' · ');
+          return (
+            <li
+              key={contact.id}
+              className="flex flex-wrap items-center gap-3 rounded-md border bg-background p-2 text-foreground"
+            >
+              <ContactAvatar name={contact.displayName} initials={initials(contact.displayName)} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{contact.displayName}</p>
+                {details || contact.primaryPhone ? (
+                  <p className="truncate text-xs text-muted-foreground">
+                    {details}
+                    {details && contact.primaryPhone ? ' · ' : ''}
+                    {contact.primaryPhone ? (
+                      <span className="ltr-inline">{contact.primaryPhone}</span>
+                    ) : null}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex gap-2">
+                <Button asChild size="sm">
+                  <Link to={`/contacts/${contact.id}`}>כן, מעבר לאיש הקשר</Link>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`${contact.displayName} הוא אדם אחר`}
+                  onClick={() => onDismiss(contact.id)}
+                >
+                  לא, זה אדם אחר
+                </Button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

@@ -106,9 +106,16 @@ pub fn list_duplicate_pairs(connection: &Connection, limit: i64) -> Result<Vec<D
         merge_signal(a, b, 0.5, "שם זהה");
     }
 
-    // Strongest evidence first, so the screen leads with the near-certain.
+    // Strongest evidence first, so the screen leads with the near-certain;
+    // among equals, more independent signals first, so a pair with the same
+    // number *and* the same name is never cut off by the limit.
     let mut ordered: Vec<_> = pairs.into_iter().collect();
-    ordered.sort_by(|a, b| b.1 .0.partial_cmp(&a.1 .0).unwrap_or(std::cmp::Ordering::Equal));
+    ordered.sort_by(|a, b| {
+        b.1 .0
+            .partial_cmp(&a.1 .0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.1 .1.len().cmp(&a.1 .1.len()))
+    });
     ordered.truncate(limit.max(0) as usize);
 
     let mut result = Vec::with_capacity(ordered.len());

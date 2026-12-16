@@ -257,6 +257,13 @@ OCR import stays deferred: it needs a model or a service, and both collide
 with the offline constraint. The mapping layer is the contained seam it will
 slot into.
 
+Addendum (0.12.0) — Excel import. An .xlsx is read directly (a small
+zip+XML reader over `fflate`, no spreadsheet library), each worksheet with its
+own mapping, and each contact is tagged with its sheet's name. A row with no
+name but any other detail is kept as `ללא שם · <trade/role/city/number>`
+instead of being reported as a failure: under מידע לא הולך לאיבוד, a number
+with no name is still a record. Drop-down placeholders (`לא ידוע`) are empty.
+
 ## ADR-027 — Duplicate detection is whole-database; merge is lossless by rule
 
 Follows directly from CSV import (ADR-026): an archive assembled from several
@@ -277,6 +284,16 @@ are preserved as labeled notes lines; relationship edges re-point; and the
 merged contact is soft-deleted with its complete prior state in the mutation
 log. The same semantics are implemented in MockRepository and pinned by the
 repository contract tests, so the browser build behaves like the desktop.
+
+Addendum — one-click cleanup and phone-first entry. "ניקוי אוטומטי" on the
+duplicates screen merges, after one confirmation, only pairs with an
+identical name *and* a shared phone or email (`planDuplicateCleanup`); either
+signal alone stays a manual decision, because a shared number is often a
+family's home line and a shared name is common. Chains fold into one record,
+keeping the favorite, then the richest, then the oldest. The new-contact form
+opens on the phone field, and a number that matches a saved one shows "האם
+התכוונת ל…?" with the existing contact beside the field, before a name is
+typed. It warns and never blocks.
 
 ## ADR-028 — Daily rotating backups and a round-tripping CSV export
 

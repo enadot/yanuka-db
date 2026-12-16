@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Copy, UserCheck } from 'lucide-react';
+import { ArrowRight, Copy, Sparkles, UserCheck } from 'lucide-react';
 import { toast } from 'sonner';
-import { initials, type DuplicatePair } from '@yanuka/core';
+import { initials, planDuplicateCleanup, type DuplicatePair } from '@yanuka/core';
 import type { ContactSummary, Ulid } from '@yanuka/types';
 import {
   AlertDialog,
@@ -22,7 +22,7 @@ import {
   Skeleton,
   TagPill,
 } from '@yanuka/ui';
-import { useDuplicatePairs, useMergeContacts } from '../hooks/use-contacts';
+import { useBulkMerge, useDuplicatePairs, useMergeContacts } from '../hooks/use-contacts';
 
 /**
  * Review and merge likely duplicates.
@@ -34,10 +34,18 @@ import { useDuplicatePairs, useMergeContacts } from '../hooks/use-contacts';
  * and the merged record stays in the mutation log. Still, a merge is a
  * judgement call, so it is confirmed before it runs and never suggested as
  * anything stronger than a candidate.
+ *
+ * "ניקוי אוטומטי" is the one exception, and a narrow one: it merges only
+ * pairs with an identical name *and* a shared phone or email
+ * (`planDuplicateCleanup`), after one confirmation that states the count.
+ * Every other pair stays here for a manual decision.
  */
 export function DuplicatesScreen() {
   const { data: pairs, isLoading } = useDuplicatePairs();
   const merge = useMergeContacts();
+  const bulk = useBulkMerge();
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [pendingMerge, setPendingMerge] = useState<{
     keep: ContactSummary;
@@ -46,6 +54,35 @@ export function DuplicatesScreen() {
 
   const pairKey = (pair: DuplicatePair) => `${pair.first.id}:${pair.second.id}`;
   const visible = (pairs ?? []).filter((pair) => !dismissed.has(pairKey(pair)));
+  const cleanup = useMemo(() => planDuplicateCleanup(visible), [visible]);
+  const cleanupCount = cleanup.reduce((sum, group) => sum + group.merge.length, 0);
+
+  const runCleanup = async () => {
+    setCleaning(true);
+    let merged = 0;
+    const failed: string[] = [];
+    try {
+      for (const group of cleanup) {
+        for (const duplicate of group.merge) {
+          try {
+            await bulk.merge(group.keep.id, duplicate.id);
+            merged += 1;
+          } catch {
+            failed.push(duplicate.displayName);
+          }
+        }
+      }
+    } finally {
+      bulk.invalidate();
+      setCleaning(false);
+      setCleanupOpen(false);
+    }
+    if (failed.length === 0) {
+      toast.success(`נוקו ${merged} כפילויות`);
+    } else {
+      toast.error(`נוקו ${merged} כפילויות; ${failed.length} לא מוזגו: ${failed.join(', ')}`);
+    }
+  };
 
   const runMerge = async (keepId: Ulid, mergeId: Ulid) => {
     try {
@@ -71,6 +108,12 @@ export function DuplicatesScreen() {
           <Badge variant="secondary" className="numeric">
             {visible.length}
           </Badge>
+        ) : null}
+        {cleanupCount > 0 ? (
+          <Button className="ms-auto" onClick={() => setCleanupOpen(true)} disabled={cleaning}>
+            <Sparkles className="size-4" aria-hidden />
+            ניקוי אוטומטי ({cleanupCount})
+          </Button>
         ) : null}
       </div>
 
@@ -119,7 +162,50 @@ export function DuplicatesScreen() {
         ))
       )}
 
-      <AlertDialog open={pendingMerge !== null} onOpenChange={(open) => !open && setPendingMerge(null)}>
+      <AlertDialog
+        open={cleanupOpen}
+        onOpenChange={(open) => !open && !cleaning && setCleanupOpen(false)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {cleanupCount === 1 ? 'לנקות כפילות אחת?' : `לנקות ${cleanupCount} כפילויות?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {`${cleanup.length === 1 ? 'נמצא איש קשר אחד שמופיע' : `נמצאו ${cleanup.length} אנשי קשר שמופיעים`} יותר מפעם אחת: אותו שם בדיוק, ` +
+                'וגם אותו טלפון או אימייל. כל העותקים ימוזגו לרשומה אחת. ' +
+                'שום מידע לא נמחק: טלפונים, הערות וקשרים עוברים, ושדות סותרים נשמרים בהערות. ' +
+                'זוגות שאינם ודאיים נשארים כאן להחלטה ידנית.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ul className="max-h-48 space-y-1 overflow-y-auto text-sm" data-testid="cleanup-preview">
+            {cleanup.map((group) => (
+              <li key={group.keep.id}>
+                <span className="font-medium">{group.keep.displayName}</span>
+                <span className="text-muted-foreground"> · {group.merge.length + 1} עותקים</span>
+              </li>
+            ))}
+          </ul>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cleaning}>ביטול</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="confirm-cleanup"
+              disabled={cleaning}
+              onClick={(event) => {
+                event.preventDefault();
+                void runCleanup();
+              }}
+            >
+              {cleaning ? 'מנקה…' : 'ניקוי'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={pendingMerge !== null}
+        onOpenChange={(open) => !open && setPendingMerge(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>למזג את שני אנשי הקשר?</AlertDialogTitle>

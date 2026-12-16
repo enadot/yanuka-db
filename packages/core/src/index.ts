@@ -5,6 +5,7 @@ export * from './contact-logic.js';
 export * from './category-rules.js';
 export * from './import.js';
 export * from './export.js';
+export * from './duplicate-cleanup.js';
 export * from './mock-repository.js';
 
 // `contract-tests` is deliberately NOT re-exported here. It imports `vitest`,

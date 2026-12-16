@@ -53,7 +53,8 @@ docs/               architecture, database, search, sync, security, decisions
 
 ## Importing an existing archive
 
-הגדרות ← ייבוא מקובץ. קבצי CSV מ־Google Contacts, מ־Outlook או מ־Excel; זיהוי
+הגדרות ← ייבוא מקובץ. קובצי Excel (‎.xlsx, כל הגיליונות בבת אחת, תגית לפי
+גיליון) וקבצי CSV מ־Google Contacts או מ־Outlook; זיהוי
 הכותרות אוטומטי, המיפוי ניתן לתיקון לפני הכתיבה, ושורות שלא ניתן לייבא (ללא שם)
 מדווחות בסיכום במקום לעצור את השאר. ADR-026.
 

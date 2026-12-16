@@ -1,6 +1,6 @@
 {
   "name": "@yanuka/desktop",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -49,6 +49,7 @@
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
+    "fflate": "^0.8.4",
     "rimraf": "^6.0.1",
     "tailwindcss": "^4.1.18",
     "typescript": "^5.9.3",
