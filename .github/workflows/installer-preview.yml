@@ -1,0 +1,63 @@
+name: Installer preview
+
+# Photographs the Windows installer's screens whenever its design changes,
+# without building the app: scripts/installer-preview builds a stand-in
+# installer from the same NSIS template with a dummy payload (seconds, not
+# the full `tauri build`). The screenshots are the workflow's artifact.
+on:
+  push:
+    paths:
+      - 'apps/desktop/src-tauri/windows/**'
+      - 'apps/desktop/src-tauri/tauri.conf.json'
+      - 'scripts/installer-preview/**'
+      - '.github/workflows/installer-preview.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    runs-on: windows-latest
+    env:
+      # Keep in step with the template's header (ADR-042).
+      TAURI_TAG: tauri-cli-v2.11.4
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            echo "C:\Program Files (x86)\NSIS" >> $env:GITHUB_PATH
+          }
+
+      - name: Build the preview installer
+        shell: pwsh
+        run: |
+          $base = "https://raw.githubusercontent.com/tauri-apps/tauri/$env:TAURI_TAG/crates/tauri-bundler/src/bundle/windows/nsis"
+          New-Item -ItemType Directory -Force preview\tauri | Out-Null
+          foreach ($f in 'utils.nsh', 'FileAssociation.nsh') {
+            Invoke-WebRequest "$base/$f" -OutFile "preview\tauri\$f"
+          }
+          node scripts/installer-preview/render.mjs preview "$env:SystemRoot\System32\where.exe" preview\tauri
+          makensis -V2 -INPUTCHARSET UTF8 -OUTPUTCHARSET UTF8 preview\installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+
+      - name: Photograph the screens
+        shell: pwsh
+        run: pwsh scripts/installer-preview/screenshots.ps1 preview\preview-setup.exe screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-screenshots
+          path: screenshots
+          retention-days: 30
+

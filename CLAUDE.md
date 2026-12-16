@@ -29,27 +29,28 @@ User-facing text and the user are Hebrew; code and comments are English.
 
 ## Where things are
 
-| Area                                  | Path                                                                                                                                          |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Domain types                          | `packages/types/src`                                                                                                                          |
-| Repository interface + in-memory mock | `packages/core/src/repository.ts`, `mock-repository.ts`, `contract-tests.ts`                                                                  |
-| Import/export, category rules         | `packages/core/src`                                                                                                                           |
-| Zod validation                        | `packages/validation/src`                                                                                                                     |
-| Search (TS)                           | `packages/search/src`                                                                                                                         |
-| Seed data (dev/e2e)                   | `packages/database/src/seed`                                                                                                                  |
-| Screens                               | `apps/desktop/src/screens/*-screen.tsx`                                                                                                       |
-| Components                            | `apps/desktop/src/components/{contact,search,sync,categories,layout}`                                                                         |
-| Frontend↔Rust bridge                  | `apps/desktop/src/lib/tauri-repository.ts`, `repository.tsx`                                                                                  |
-| Tauri commands/state                  | `apps/desktop/src-tauri/src/{commands,state,sync,backup,keys}.rs`                                                                             |
-| DB engine (Rust)                      | `crates/yanuka-db/src` — `repository.rs`, `mutation.rs` (journal), `search.rs`, `semantic.rs`, `ocr.rs`, `merge.rs`, `encryption.rs`, `sync/` |
-| Sync server                           | `server/yanuka-server/src` (hosting: `server/HOSTING.md`)                                                                                     |
-| E2E (Playwright)                      | `apps/desktop/e2e` — `chromium` project; `mobile.spec.ts` runs on Pixel 7                                                                     |
-| Release tooling                       | `scripts/set-version.mjs`, `.github/workflows/{ci,release}.yml`                                                                               |
+| Area                                   | Path                                                                                                                                          |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Domain types                           | `packages/types/src`                                                                                                                          |
+| Repository interface + in-memory mock  | `packages/core/src/repository.ts`, `mock-repository.ts`, `contract-tests.ts`                                                                  |
+| Import/export, category rules          | `packages/core/src`                                                                                                                           |
+| Zod validation                         | `packages/validation/src`                                                                                                                     |
+| Search (TS)                            | `packages/search/src`                                                                                                                         |
+| Seed data (dev/e2e)                    | `packages/database/src/seed`                                                                                                                  |
+| Screens                                | `apps/desktop/src/screens/*-screen.tsx`                                                                                                       |
+| Components                             | `apps/desktop/src/components/{contact,search,sync,categories,layout}`                                                                         |
+| Frontend↔Rust bridge                   | `apps/desktop/src/lib/tauri-repository.ts`, `repository.tsx`                                                                                  |
+| Tauri commands/state                   | `apps/desktop/src-tauri/src/{commands,state,sync,backup,keys}.rs`                                                                             |
+| DB engine (Rust)                       | `crates/yanuka-db/src` — `repository.rs`, `mutation.rs` (journal), `search.rs`, `semantic.rs`, `ocr.rs`, `merge.rs`, `encryption.rs`, `sync/` |
+| Sync server                            | `server/yanuka-server/src` (hosting: `server/HOSTING.md`)                                                                                     |
+| E2E (Playwright)                       | `apps/desktop/e2e` — `chromium` project; `mobile.spec.ts` runs on Pixel 7                                                                     |
+| Release tooling                        | `scripts/set-version.mjs`, `.github/workflows/{ci,release}.yml`                                                                               |
+| Windows installer (NSIS template fork) | `apps/desktop/src-tauri/windows/installer.nsi` (ADR-042); screenshots: `scripts/installer-preview`, `installer-preview.yml`                   |
 
 ## Docs index (open only when relevant)
 
 PRODUCT (promises) · ARCHITECTURE · DATABASE · SEARCH · SYNC · SECURITY ·
-ANDROID · VERSIONING (release flow) · DECISIONS (ADR-001…041) · CHANGELOG.
+ANDROID · VERSIONING (release flow) · DECISIONS (ADR-001…042) · CHANGELOG.
 
 ## Checks (what CI runs)
 
