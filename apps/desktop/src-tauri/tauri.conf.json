@@ -44,14 +44,15 @@
       "nsis": {
         "languages": ["Hebrew", "English"],
         "customLanguageFiles": {
-          "Hebrew": "./windows/Hebrew.nsh"
+          "Hebrew": "./windows/Hebrew.nsh",
+          "English": "./windows/English.nsh"
         },
         "displayLanguageSelector": false,
         "installMode": "currentUser",
         "installerHooks": "./windows/hooks.nsh",
         "installerIcon": "./icons/icon.ico",
-        "sidebarImage": "./windows/installer-sidebar.bmp",
-        "headerImage": "./windows/installer-header.bmp"
+        "headerImage": "./windows/installer-header.bmp",
+        "template": "./windows/installer.nsi"
       }
     }
   }

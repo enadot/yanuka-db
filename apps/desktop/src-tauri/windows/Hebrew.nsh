@@ -35,3 +35,17 @@ LangString webview2Downloading ${LANG_HEBREW} "מוריד את רכיב ההתק
 LangString webview2InstallError ${LANG_HEBREW} "שגיאה: התקנת WebView2 נכשלה עם קוד יציאה $1"
 LangString webview2InstallSuccess ${LANG_HEBREW} "WebView2 הותקן בהצלחה"
 LangString deleteAppData ${LANG_HEBREW} "מחיקת נתוני התוכנה"
+
+; The modern installer's own strings (installer.nsi, MODERN block).
+LangString modernTagline ${LANG_HEBREW} "מאגר אנשי קשר חכם, שעובד גם בלי אינטרנט"
+LangString modernInstall ${LANG_HEBREW} "התקנה"
+LangString modernInstallTo ${LANG_HEBREW} "תיקיית ההתקנה:"
+LangString modernChangeFolder ${LANG_HEBREW} "שינוי"
+LangString modernChooseFolder ${LANG_HEBREW} "בחירת תיקיית ההתקנה"
+LangString modernVersion ${LANG_HEBREW} "גרסה ${VERSION}"
+LangString modernInstalling ${LANG_HEBREW} "מתקין את ${PRODUCTNAME}..."
+LangString modernDoneTitle ${LANG_HEBREW} "הכול מוכן"
+LangString modernDoneText ${LANG_HEBREW} "${PRODUCTNAME} הותקן, וקיצור דרך נוסף לשולחן העבודה"
+LangString modernLaunch ${LANG_HEBREW} "פתיחת ${PRODUCTNAME}"
+LangString modernClose ${LANG_HEBREW} "סגירה"
+LangString modernFailed ${LANG_HEBREW} "ההתקנה לא הושלמה. אפשר לסגור את החלון ולהפעיל את המתקין שוב."
