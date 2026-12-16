@@ -85,8 +85,8 @@ function workbook(): Buffer {
       'xl/worksheets/sheet2.xml': strToU8(
         sheet([
           ['שם', 'תפקיד', 'ארץ מגורים', 'טלפון #1', 'הערות'],
-          ['טוביה גרינשפן', 'תורם', 'ניו יורק', '+17185550199', 'עוזר לאברכים'],
-          ['', 'מפיץ', 'צרפת', '0548880177', ''],
+          ['טוביה גרינשפן', 'תורם', 'ניו יורק', '+17189930413', 'עוזר לאברכים'],
+          ['', 'מפיץ', 'צרפת', '0549930412', ''],
         ]),
       ),
     }),
@@ -119,6 +119,56 @@ test('imports an Excel workbook sheet by sheet, tagging each contact with its sh
   await page.getByRole('link', { name: /טוביה גרינשפן/ }).click();
   await expect(page.getByText('תומכים, חו"ל').first()).toBeVisible();
   await expect(page.getByText('ניו יורק').first()).toBeVisible();
+});
+
+test('rows already in the database are skipped by default, so a re-import changes nothing', async ({
+  page,
+}) => {
+  const file = {
+    name: 'חוזר.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      ['שם,טלפון', 'אברהם כהן,+972 54 555 0134', 'שלמה ויסבורט,054-7770991'].join('\n'),
+      'utf-8',
+    ),
+  };
+  await page.goto('/#/import');
+  await page.getByTestId('import-file-input').setInputFiles(file);
+
+  // The seeded contact's number is recognised before anything is written.
+  await expect(page.getByTestId('existing-notice')).toContainText('1');
+  await expect(page.getByTestId('run-import')).toHaveText('ייבוא 1 אנשי קשר');
+  await page.getByTestId('run-import').click();
+  const summary = page.getByTestId('import-summary');
+  await expect(summary).toContainText('דולגו כי כבר קיימים במאגר');
+  await expect(summary.locator('strong').first()).toHaveText('1');
+
+  // The same file again: both rows now exist, nothing left to write.
+  await page.getByRole('button', { name: 'ייבוא קובץ נוסף' }).click();
+  await page.getByTestId('import-file-input').setInputFiles(file);
+  await expect(page.getByTestId('existing-notice')).toContainText('2');
+  await expect(page.getByTestId('run-import')).toBeDisabled();
+});
+
+test('rows already in the database can be merged into the existing contact', async ({ page }) => {
+  await page.goto('/#/import');
+  await page.getByTestId('import-file-input').setInputFiles({
+    name: 'מיזוג.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      ['שם,טלפון,הערות', 'אברהם כהן,054-555-0134,פרט חדש מהקובץ'].join('\n'),
+      'utf-8',
+    ),
+  });
+  await expect(page.getByTestId('existing-notice')).toBeVisible();
+  await page.getByTestId('existing-mode').click();
+  await page.getByRole('option', { name: 'למזג לתוך הקיים' }).click();
+  await page.getByTestId('run-import').click();
+  await expect(page.getByTestId('import-summary')).toContainText('מוזגו לאנשי קשר קיימים');
+
+  await page.getByRole('navigation').getByRole('link', { name: 'חיפוש' }).click();
+  await page.getByRole('textbox', { name: 'חיפוש אנשי קשר' }).fill('054-555-0134');
+  await expect(page.getByRole('link', { name: /אברהם כהן/ })).toHaveCount(1);
 });
 
 test('the import screen is reachable from settings', async ({ page }) => {
