@@ -28,6 +28,7 @@ export const IMPORT_TARGETS = [
   'phone',
   'email',
   'city',
+  'country',
   'address',
   'profession',
   'role',
@@ -48,6 +49,7 @@ export const IMPORT_TARGET_LABELS: Record<ImportTarget, string> = {
   phone: 'טלפון',
   email: 'אימייל',
   city: 'עיר',
+  country: 'ארץ / מדינה',
   address: 'כתובת',
   profession: 'מקצוע',
   role: 'תפקיד',
@@ -78,12 +80,13 @@ const HEADER_KEYWORDS: Array<[ImportTarget, string[]]> = [
   ['email', ['e-mail', 'email', 'אימייל', 'דוא"ל', 'דואל', 'מייל']],
   ['phone', ['phone', 'mobile', 'טלפון', 'נייד', 'פלאפון', 'סלולרי', 'פקס']],
   ['city', ['city', 'עיר', 'ישוב', 'יישוב']],
+  ['country', ['country', 'ארץ', 'מדינה']],
   ['address', ['address', 'street', 'כתובת', 'רחוב']],
-  ['profession', ['profession', 'occupation', 'מקצוע', 'עיסוק']],
+  ['profession', ['profession', 'occupation', 'מקצוע', 'עיסוק', 'תחום', 'אפיון']],
   ['role', ['job title', 'תפקיד']],
   ['organization', ['organization', 'company', 'ארגון', 'מוסד', 'חברה', 'ישיבה', 'קהילה']],
   ['reasonForSaving', ['reason', 'סיבה', 'נשמר בגלל']],
-  ['notes', ['notes', 'note', 'comments', 'הערות', 'הערה']],
+  ['notes', ['notes', 'note', 'comments', 'הערות', 'הערה', 'אמצעי קשר']],
   ['source', ['source', 'מקור']],
   ['introducedBy', ['introduced', 'referred', 'ממליץ', 'המליץ', 'הכיר']],
 ];
@@ -124,6 +127,115 @@ export interface ImportRowResult {
   error: string | null;
 }
 
+/**
+ * Values that old spreadsheets use to say "empty" — a drop-down's default,
+ * not information. Treated as a blank cell so `לא ידוע` never becomes a role.
+ */
+const PLACEHOLDER_VALUES = new Set(['לא ידוע', 'לא הוגדר', 'לא הוגדרה', 'לא ידועה', '-', '?']);
+
+/** Hebrew country names (and common spellings) to ISO codes. */
+const COUNTRY_ALIASES: Record<string, string> = {
+  ישראל: 'IL',
+  'ארץ ישראל': 'IL',
+  'ארה"ב': 'US',
+  'ארה״ב': 'US',
+  אמריקה: 'US',
+  'ארצות הברית': 'US',
+  צרפת: 'FR',
+  בלגיה: 'BE',
+  אנגליה: 'GB',
+  בריטניה: 'GB',
+  קנדה: 'CA',
+  אוסטרליה: 'AU',
+  ארגנטינה: 'AR',
+  רוסיה: 'RU',
+  אוקראינה: 'UA',
+  שווייץ: 'CH',
+  שוויץ: 'CH',
+  'דרום אפריקה': 'ZA',
+  ברזיל: 'BR',
+  מקסיקו: 'MX',
+  איטליה: 'IT',
+  גרמניה: 'DE',
+  הולנד: 'NL',
+  אוסטריה: 'AT',
+  ספרד: 'ES',
+  הונגריה: 'HU',
+  פנמה: 'PA',
+  אורוגוואי: 'UY',
+  "צ'ילה": 'CL',
+  צילה: 'CL',
+  שוודיה: 'SE',
+  פולין: 'PL',
+  ונצואלה: 'VE',
+  וונצואלה: 'VE',
+  טורקיה: 'TR',
+  תאילנד: 'TH',
+  סוריה: 'SY',
+  יוון: 'GR',
+  מלזיה: 'MY',
+  "ג'ורג'יה": 'GE',
+  גאורגיה: 'GE',
+  תוניסיה: 'TN',
+  מרוקו: 'MA',
+  קולומביה: 'CO',
+  פרו: 'PE',
+  הודו: 'IN',
+};
+
+/**
+ * Cities, states and neighborhoods that old sheets wrote in a "country"
+ * column. The country is inferred and the place is kept as the city.
+ */
+const PLACE_COUNTRIES: Record<string, string> = {
+  'ניו יורק': 'US',
+  ברוקלין: 'US',
+  פלטבוש: 'US',
+  מיאמי: 'US',
+  לייקווד: 'US',
+  ליקווד: 'US',
+  "לוס אנג'לס": 'US',
+  "ניו ג'רסי": 'US',
+  "ניו ג'רזי": 'US',
+  טקסס: 'US',
+  שיקגו: 'US',
+  בולטימור: 'US',
+  מונסי: 'US',
+  לונדון: 'GB',
+  "מנצ'סטר": 'GB',
+  פריז: 'FR',
+  ליון: 'FR',
+  מרסיי: 'FR',
+  רומא: 'IT',
+  מילאנו: 'IT',
+  מוסקבה: 'RU',
+  אומן: 'UA',
+  טורונטו: 'CA',
+  מונטריאול: 'CA',
+  ווינא: 'AT',
+  וינה: 'AT',
+  "ג'רבה": 'TN',
+  אנטוורפן: 'BE',
+  ציריך: 'CH',
+  "ז'נבה": 'CH',
+  'בואנוס איירס': 'AR',
+};
+
+/**
+ * Resolve a free-text "country" cell: a known country gives its code; a known
+ * foreign place gives its country and stays as the city; anything else (an
+ * Israeli town, a typo) is returned as unresolved so the caller keeps it.
+ */
+export function resolveCountry(value: string): { country: string | null; place: string | null } {
+  const clean = value.replace(/\s+/g, ' ').trim();
+  const code = COUNTRY_ALIASES[clean];
+  if (code) return { country: code, place: null };
+  const placeCountry = PLACE_COUNTRIES[clean];
+  if (placeCountry) return { country: placeCountry, place: clean };
+  if (/^[A-Za-z]{2}$/.test(clean)) return { country: clean.toUpperCase(), place: null };
+  return { country: null, place: clean };
+}
+
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
@@ -142,10 +254,13 @@ export function buildContactInput(
   const phones: string[] = [];
   const emails: string[] = [];
   const noteLines: string[] = [];
+  // Places found in a "country" column; they fill the city once the whole
+  // row is read, so a real city column always wins.
+  const places: string[] = [];
 
   mapping.forEach((target, index) => {
     const value = collapseWhitespace(cells[index] ?? '');
-    if (value === '' || target === 'ignore') {
+    if (value === '' || target === 'ignore' || PLACEHOLDER_VALUES.has(value)) {
       return;
     }
     if (target === 'phone') {
@@ -158,6 +273,14 @@ export function buildContactInput(
       }
     } else if (target === 'notes') {
       noteLines.push(value);
+    } else if (target === 'country') {
+      const resolved = resolveCountry(value);
+      if (resolved.country && single.country === undefined) {
+        single.country = resolved.country;
+      }
+      if (resolved.place) {
+        places.push(resolved.place);
+      }
     } else if (target === 'organization') {
       noteLines.push(`ארגון: ${value}`);
     } else if (single[target] === undefined) {
@@ -168,11 +291,27 @@ export function buildContactInput(
     }
   });
 
-  const displayName =
+  for (const place of places) {
+    if (single.city === undefined) {
+      single.city = place;
+    } else if (place !== single.city) {
+      noteLines.push(`ארץ מגורים (כפי שנכתב): ${place}`);
+    }
+  }
+
+  // A row with a number or an email but no name is still someone: "the
+  // scribe whose number is 058…" is exactly the record this archive keeps.
+  // It gets a placeholder name that says what is known, and nothing is
+  // dropped. Only a row with nothing at all is skipped.
+  const named = collapseWhitespace(
     single.displayName ??
-    collapseWhitespace([single.prefix, single.firstName, single.lastName].filter(Boolean).join(' '));
+      [single.prefix, single.firstName, single.lastName].filter(Boolean).join(' '),
+  );
+  const hint = single.profession ?? single.role ?? single.city ?? phones[0] ?? emails[0];
+  const displayName =
+    named !== '' ? named : hint ? `ללא שם · ${hint}` : noteLines.length > 0 ? 'ללא שם' : '';
   if (displayName === '') {
-    return { input: null, error: 'אין שם — שום עמודה של שם אינה מלאה בשורה זו' };
+    return { input: null, error: 'שורה ריקה — אין בה שם, טלפון או פרט אחר' };
   }
 
   const candidate = {
@@ -181,6 +320,7 @@ export function buildContactInput(
     lastName: single.lastName ?? null,
     prefix: single.prefix ?? null,
     city: single.city ?? null,
+    country: single.country ?? null,
     address: single.address ?? null,
     profession: single.profession ?? null,
     role: single.role ?? null,

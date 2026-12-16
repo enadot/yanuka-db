@@ -167,7 +167,7 @@ export function SettingsScreen() {
         </CardHeader>
         <CardContent className="flex flex-wrap items-center justify-between gap-4">
           <p className="text-sm text-muted-foreground">
-            ייבוא אנשי קשר מקובץ CSV, ואיתור כפילויות שנוצרו ממקורות שונים.
+            ייבוא אנשי קשר מקובץ Excel או CSV, ואיתור כפילויות שנוצרו ממקורות שונים.
           </p>
           <div className="flex shrink-0 flex-wrap gap-2">
             <Button asChild variant="outline">

@@ -8,7 +8,7 @@ import {
   suggestMapping,
   type ImportTarget,
 } from '@yanuka/core';
-import { decodeCsvBytes, detectSeparator, parseCsv, type ParsedCsv } from '@yanuka/utils';
+import { decodeCsvBytes, detectSeparator, parseCsv, readXlsx } from '@yanuka/utils';
 import {
   Alert,
   AlertDescription,
@@ -18,6 +18,7 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  Checkbox,
   Select,
   SelectContent,
   SelectItem,
@@ -34,15 +35,35 @@ import { useImportContacts } from '../hooks/use-contacts';
 
 const PREVIEW_ROWS = 3;
 
+/** One table to import: a CSV file, or one worksheet of an Excel file. */
+interface ImportSource {
+  /** The worksheet's name; null for a CSV, which has one table. */
+  sheet: string | null;
+  headers: string[];
+  rows: string[][];
+  mapping: ImportTarget[];
+  include: boolean;
+}
+
 interface LoadedFile {
   name: string;
-  parsed: ParsedCsv;
+  sources: ImportSource[];
 }
 
 interface ImportOutcome {
   created: number;
-  failures: Array<{ row: number; name: string; error: string }>;
+  failures: Array<{ sheet: string | null; row: number; name: string; error: string }>;
 }
+
+const isExcel = (name: string) => /\.xlsx$/i.test(name);
+
+/**
+ * A worksheet is offered for import only if something in it looks like a
+ * person — a name or a phone column. A lookup sheet ("ערכים נתמכים": the
+ * drop-down lists of an old workbook) is shown but left unticked.
+ */
+const looksLikeContacts = (mapping: ImportTarget[]) =>
+  mapping.includes('displayName') || mapping.includes('phone');
 
 /**
  * CSV import: pick a file, correct the column mapping, import.
@@ -52,41 +73,94 @@ interface ImportOutcome {
  * imported (no name, in practice) are reported with their row numbers rather
  * than aborting the rest: the archive being imported here is decades old, and
  * three malformed rows must not hold back three hundred good ones.
+ *
+ * An Excel workbook (.xlsx) is read directly, every worksheet at once: each
+ * sheet gets its own mapping and checkbox, and every contact imported from a
+ * sheet is tagged with the sheet's name ("תומכים, חו\"ל"), so the division
+ * the old workbook kept survives as a tag that search and categories can use.
  */
 export function ImportScreen() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<LoadedFile | null>(null);
-  const [mapping, setMapping] = useState<ImportTarget[]>([]);
   const [readError, setReadError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
   const importContacts = useImportContacts();
 
-  const plan = useMemo(
+  const plans = useMemo(
     () =>
-      file
-        ? buildImportPlan(file.parsed.rows, mapping, `ייבוא CSV — ${file.name}`)
-        : [],
-    [file, mapping],
+      (file?.sources ?? []).map((source) =>
+        source.include
+          ? buildImportPlan(
+              source.rows,
+              source.mapping,
+              source.sheet
+                ? `ייבוא Excel — ${file?.name} — ${source.sheet}`
+                : `ייבוא CSV — ${file?.name}`,
+            )
+          : [],
+      ),
+    [file],
   );
-  const importable = plan.filter((row) => row.input !== null);
+  const total = plans.reduce((sum, plan) => sum + plan.length, 0);
+  const importableCount = plans.reduce(
+    (sum, plan) => sum + plan.filter((row) => row.input !== null).length,
+    0,
+  );
+  const placeholderCount = plans.reduce(
+    (sum, plan) => sum + plan.filter((row) => row.input?.displayName.startsWith('ללא שם')).length,
+    0,
+  );
+  const skippedCount = total - importableCount;
+
+  const updateSource = (index: number, change: (source: ImportSource) => ImportSource) =>
+    setFile((current) =>
+      current
+        ? {
+            ...current,
+            sources: current.sources.map((source, i) => (i === index ? change(source) : source)),
+          }
+        : current,
+    );
 
   const onFile = async (picked: File) => {
     setReadError(null);
     setOutcome(null);
     setProgress(null);
     try {
-      const text = decodeCsvBytes(new Uint8Array(await picked.arrayBuffer()));
-      const parsed = parseCsv(text, detectSeparator(text));
-      if (parsed.headers.length === 0 || parsed.rows.length === 0) {
+      const bytes = new Uint8Array(await picked.arrayBuffer());
+      let sources: ImportSource[];
+      if (isExcel(picked.name)) {
+        sources = readXlsx(bytes)
+          .filter((sheet) => sheet.headers.length > 0 && sheet.rows.length > 0)
+          .map((sheet) => {
+            const mapping = suggestMapping(sheet.headers);
+            return { sheet: sheet.name, ...sheet, mapping, include: looksLikeContacts(mapping) };
+          });
+      } else {
+        const text = decodeCsvBytes(bytes);
+        const parsed = parseCsv(text, detectSeparator(text));
+        sources =
+          parsed.headers.length > 0 && parsed.rows.length > 0
+            ? [
+                {
+                  sheet: null,
+                  headers: parsed.headers,
+                  rows: parsed.rows,
+                  mapping: suggestMapping(parsed.headers),
+                  include: true,
+                },
+              ]
+            : [];
+      }
+      if (sources.length === 0) {
         setReadError('הקובץ ריק, או שאין בו שורת כותרות ולפחות שורת נתונים אחת.');
         setFile(null);
         return;
       }
-      setFile({ name: picked.name, parsed });
-      setMapping(suggestMapping(parsed.headers));
+      setFile({ name: picked.name, sources });
     } catch {
-      setReadError('קריאת הקובץ נכשלה. ודא שזהו קובץ CSV.');
+      setReadError('קריאת הקובץ נכשלה. ודא שזהו קובץ CSV או Excel (‎.xlsx).');
       setFile(null);
     }
   };
@@ -96,31 +170,41 @@ export function ImportScreen() {
       return;
     }
     setProgress(0);
-    const failures: ImportOutcome['failures'] = plan
-      .filter((row) => row.error !== null)
-      .map((row) => ({
-        row: row.row,
-        name: row.input?.displayName ?? '—',
-        error: row.error ?? '',
-      }));
+    const failures: ImportOutcome['failures'] = [];
     let created = 0;
-    for (const row of importable) {
-      try {
-        if (row.input) {
-          await importContacts.create(row.input);
-          created += 1;
+    let done = 0;
+    for (const [index, source] of file.sources.entries()) {
+      const plan = plans[index] ?? [];
+      if (!source.include || plan.length === 0) continue;
+      let tagIds: string[] = [];
+      if (source.sheet) {
+        try {
+          tagIds = [(await importContacts.ensureTag(source.sheet)).id];
+        } catch {
+          // A tag is a convenience; the sheet name is in the source field too.
         }
-      } catch (error) {
-        failures.push({
-          row: row.row,
-          name: row.input?.displayName ?? '—',
-          error: error instanceof Error ? error.message : String(error),
-        });
       }
-      setProgress(created + failures.length);
+      for (const row of plan) {
+        try {
+          if (row.input) {
+            await importContacts.create({ ...row.input, tagIds: [...row.input.tagIds, ...tagIds] });
+            created += 1;
+          } else {
+            failures.push({ sheet: source.sheet, row: row.row, name: '—', error: row.error ?? '' });
+          }
+        } catch (error) {
+          failures.push({
+            sheet: source.sheet,
+            row: row.row,
+            name: row.input?.displayName ?? '—',
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        done += 1;
+        setProgress(done);
+      }
     }
     importContacts.invalidate();
-    failures.sort((a, b) => a.row - b.row);
     setOutcome({ created, failures });
     setProgress(null);
   };
@@ -133,14 +217,17 @@ export function ImportScreen() {
             <ArrowRight className="size-4" aria-hidden />
           </Link>
         </Button>
-        <h1 className="text-xl font-semibold">ייבוא אנשי קשר מקובץ CSV</h1>
+        <h1 className="text-xl font-semibold">ייבוא אנשי קשר מקובץ</h1>
       </div>
 
       {outcome ? (
-        <ImportSummary outcome={outcome} onRestart={() => {
-          setFile(null);
-          setOutcome(null);
-        }} />
+        <ImportSummary
+          outcome={outcome}
+          onRestart={() => {
+            setFile(null);
+            setOutcome(null);
+          }}
+        />
       ) : (
         <>
           <Card>
@@ -152,13 +239,13 @@ export function ImportScreen() {
             </CardHeader>
             <CardContent className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                נתמכים קבצים שיוצאו מ־Google Contacts, מ־Outlook או מגיליון Excel שנשמר
-                כ־CSV. השורה הראשונה חייבת להיות שורת כותרות.
+                נתמכים קובצי Excel (‎.xlsx, כל הגיליונות בבת אחת) וקובצי CSV מ־Google Contacts או
+                מ־Outlook. השורה הראשונה בכל גיליון היא שורת הכותרות.
               </p>
               <input
                 ref={fileInput}
                 type="file"
-                accept=".csv,text/csv,.txt"
+                accept=".csv,text/csv,.txt,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 className="hidden"
                 data-testid="import-file-input"
                 onChange={(event) => {
@@ -179,7 +266,9 @@ export function ImportScreen() {
                     {file.name}
                     <span className="text-muted-foreground">
                       {' '}
-                      · {file.parsed.rows.length} שורות נתונים
+                      · {file.sources.length > 1 ? `${file.sources.length} גיליונות · ` : ''}
+                      {file.sources.reduce((sum, source) => sum + source.rows.length, 0)} שורות
+                      נתונים
                     </span>
                   </span>
                 ) : null}
@@ -193,82 +282,44 @@ export function ImportScreen() {
             </CardContent>
           </Card>
 
-          {file ? (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">התאמת עמודות</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-sm text-muted-foreground">
-                  לכל עמודה בקובץ נבחר שדה יעד. עמודות שסומנו „התעלם" לא ייובאו.
-                </p>
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>עמודה בקובץ</TableHead>
-                        <TableHead>ייובא כ־</TableHead>
-                        <TableHead>דוגמאות מהקובץ</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {file.parsed.headers.map((header, index) => (
-                        <TableRow key={`${header}-${index}`}>
-                          <TableCell className="font-medium">{header || '(ללא כותרת)'}</TableCell>
-                          <TableCell>
-                            <Select
-                              value={mapping[index]}
-                              onValueChange={(value) =>
-                                setMapping((current) => {
-                                  const next = [...current];
-                                  next[index] = value as ImportTarget;
-                                  return next;
-                                })
-                              }
-                            >
-                              <SelectTrigger className="w-44" data-testid={`mapping-${index}`}>
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {IMPORT_TARGETS.map((target) => (
-                                  <SelectItem key={target} value={target}>
-                                    {IMPORT_TARGET_LABELS[target]}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </TableCell>
-                          <TableCell className="max-w-64 truncate text-sm text-muted-foreground">
-                            {file.parsed.rows
-                              .slice(0, PREVIEW_ROWS)
-                              .map((row) => row[index])
-                              .filter(Boolean)
-                              .join(' · ') || '—'}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+          {file
+            ? file.sources.map((source, sourceIndex) => (
+                <SourceMapping
+                  key={`${source.sheet ?? 'csv'}-${sourceIndex}`}
+                  source={source}
+                  disabled={progress !== null}
+                  onInclude={(include) => updateSource(sourceIndex, (s) => ({ ...s, include }))}
+                  onMap={(column, target) =>
+                    updateSource(sourceIndex, (s) => {
+                      const mapping = [...s.mapping];
+                      mapping[column] = target;
+                      return { ...s, mapping };
+                    })
+                  }
+                />
+              ))
+            : null}
 
-                <div className="flex items-center gap-3">
-                  <Button
-                    onClick={() => void runImport()}
-                    disabled={importable.length === 0 || progress !== null}
-                    data-testid="run-import"
-                  >
-                    {progress !== null
-                      ? `מייבא… ${progress} / ${plan.length}`
-                      : `ייבוא ${importable.length} אנשי קשר`}
-                  </Button>
-                  {plan.length - importable.length > 0 ? (
-                    <Badge variant="secondary">
-                      {plan.length - importable.length} שורות ללא שם ידווחו בסיכום
-                    </Badge>
-                  ) : null}
-                </div>
-              </CardContent>
-            </Card>
+          {file ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                onClick={() => void runImport()}
+                disabled={importableCount === 0 || progress !== null}
+                data-testid="run-import"
+              >
+                {progress !== null
+                  ? `מייבא… ${progress} / ${total}`
+                  : `ייבוא ${importableCount} אנשי קשר`}
+              </Button>
+              {placeholderCount > 0 ? (
+                <Badge variant="secondary">
+                  {placeholderCount} בלי שם ייובאו בשם זמני „ללא שם"
+                </Badge>
+              ) : null}
+              {skippedCount > 0 ? (
+                <Badge variant="secondary">{skippedCount} שורות ריקות ידווחו בסיכום</Badge>
+              ) : null}
+            </div>
           ) : null}
         </>
       )}
@@ -276,13 +327,7 @@ export function ImportScreen() {
   );
 }
 
-function ImportSummary({
-  outcome,
-  onRestart,
-}: {
-  outcome: ImportOutcome;
-  onRestart: () => void;
-}) {
+function ImportSummary({ outcome, onRestart }: { outcome: ImportOutcome; onRestart: () => void }) {
   return (
     <Card data-testid="import-summary">
       <CardHeader>
@@ -306,6 +351,7 @@ function ImportSummary({
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead>גיליון</TableHead>
                   <TableHead className="w-20">שורה</TableHead>
                   <TableHead>שם</TableHead>
                   <TableHead>סיבה</TableHead>
@@ -313,7 +359,8 @@ function ImportSummary({
               </TableHeader>
               <TableBody>
                 {outcome.failures.map((failure) => (
-                  <TableRow key={failure.row}>
+                  <TableRow key={`${failure.sheet ?? ''}-${failure.row}`}>
+                    <TableCell>{failure.sheet ?? '—'}</TableCell>
                     <TableCell className="numeric">{failure.row}</TableCell>
                     <TableCell>{failure.name}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{failure.error}</TableCell>
@@ -332,6 +379,94 @@ function ImportSummary({
           </Button>
         </div>
       </CardContent>
+    </Card>
+  );
+}
+
+function SourceMapping({
+  source,
+  disabled,
+  onInclude,
+  onMap,
+}: {
+  source: ImportSource;
+  disabled: boolean;
+  onInclude: (include: boolean) => void;
+  onMap: (column: number, target: ImportTarget) => void;
+}) {
+  const checkboxId = `include-${source.sheet ?? 'csv'}`;
+  return (
+    <Card data-testid="import-source">
+      <CardHeader className="flex-row items-center justify-between gap-3">
+        <CardTitle className="text-base">
+          {source.sheet ? `גיליון „${source.sheet}"` : 'התאמת עמודות'}
+          <span className="ms-2 text-sm font-normal text-muted-foreground">
+            {source.rows.length} שורות
+          </span>
+        </CardTitle>
+        {source.sheet ? (
+          <label htmlFor={checkboxId} className="flex items-center gap-2 text-sm">
+            <Checkbox
+              id={checkboxId}
+              checked={source.include}
+              disabled={disabled}
+              onCheckedChange={(checked) => onInclude(checked === true)}
+              aria-label={`לייבא את הגיליון ${source.sheet}`}
+            />
+            לייבא את הגיליון
+          </label>
+        ) : null}
+      </CardHeader>
+      {source.include ? (
+        <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            לכל עמודה נבחר שדה יעד. עמודות שסומנו „התעלם" לא ייובאו.
+            {source.sheet ? ` כל איש קשר מהגיליון יקבל את התגית „${source.sheet}".` : ''}
+          </p>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>עמודה בקובץ</TableHead>
+                  <TableHead>ייובא כ־</TableHead>
+                  <TableHead>דוגמאות מהקובץ</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {source.headers.map((header, index) => (
+                  <TableRow key={`${header}-${index}`}>
+                    <TableCell className="font-medium">{header || '(ללא כותרת)'}</TableCell>
+                    <TableCell>
+                      <Select
+                        value={source.mapping[index]}
+                        onValueChange={(value) => onMap(index, value as ImportTarget)}
+                      >
+                        <SelectTrigger className="w-44" data-testid={`mapping-${index}`}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {IMPORT_TARGETS.map((target) => (
+                            <SelectItem key={target} value={target}>
+                              {IMPORT_TARGET_LABELS[target]}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </TableCell>
+                    <TableCell className="max-w-64 truncate text-sm text-muted-foreground">
+                      {source.rows
+                        .map((row) => row[index])
+                        .filter(Boolean)
+                        .slice(0, PREVIEW_ROWS)
+                        .join(' · ') || '—'}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      ) : null}
     </Card>
   );
 }

@@ -37,6 +37,36 @@ describe('suggestMapping', () => {
     ]);
   });
 
+  it('recognizes the columns of the pre-application Excel archive', () => {
+    expect(
+      suggestMapping([
+        'שם',
+        'תחום #1',
+        'אפיון #2',
+        'ארץ מגורים',
+        'יישוב',
+        'כתובת',
+        'טלפון #1',
+        'אימייל #1',
+        'אמצעי קשר נוספים',
+        'הערות',
+        'תפקיד',
+      ]),
+    ).toEqual([
+      'displayName',
+      'profession',
+      'profession',
+      'country',
+      'city',
+      'address',
+      'phone',
+      'email',
+      'notes',
+      'notes',
+      'role',
+    ]);
+  });
+
   it('recognizes a hand-made Hebrew sheet', () => {
     expect(suggestMapping(['שם', 'טלפון נייד', 'עיר', 'מקצוע', 'הערות', 'מי הכיר'])).toEqual([
       'displayName',
@@ -77,13 +107,56 @@ describe('buildContactInput', () => {
     expect(input?.displayName).toBe("ר' יעקב פרידמן");
   });
 
-  it('fails only a row with no name anywhere', () => {
-    const { input, error } = buildContactInput(
-      ['', '054-5550134'],
-      ['displayName', 'phone'],
+  it('keeps a nameless row that has a number, under a placeholder name', () => {
+    const { input, error } = buildContactInput(['', '054-5550134'], ['displayName', 'phone']);
+    expect(error).toBeNull();
+    expect(input?.displayName).toBe('ללא שם · 054-5550134');
+    expect(input?.phones[0]?.raw).toBe('054-5550134');
+  });
+
+  it('names a nameless row by its trade when it has one', () => {
+    const { input } = buildContactInput(
+      ['', 'סת"ם', '058-3201310'],
+      ['displayName', 'profession', 'phone'],
     );
+    expect(input?.displayName).toBe('ללא שם · סת"ם');
+  });
+
+  it('fails only a row with nothing in it', () => {
+    const { input, error } = buildContactInput(['', 'לא ידוע'], ['displayName', 'role']);
     expect(input).toBeNull();
-    expect(error).toContain('אין שם');
+    expect(error).toContain('שורה ריקה');
+  });
+
+  it('treats drop-down placeholders as empty', () => {
+    const { input } = buildContactInput(
+      ['משה לוי', 'לא ידוע', 'לא הוגדר'],
+      ['displayName', 'role', 'profession'],
+    );
+    expect(input?.role).toBeNull();
+    expect(input?.profession).toBeNull();
+  });
+
+  it('turns a Hebrew country name into its code', () => {
+    const { input } = buildContactInput(['משה לוי', 'צרפת'], ['displayName', 'country']);
+    expect(input?.country).toBe('FR');
+    expect(input?.city).toBeNull();
+  });
+
+  it('reads a city written in the country column as both country and city', () => {
+    const { input } = buildContactInput(['משה לוי', 'ניו יורק'], ['displayName', 'country']);
+    expect(input?.country).toBe('US');
+    expect(input?.city).toBe('ניו יורק');
+  });
+
+  it('keeps an unknown place from the country column without losing a real city', () => {
+    const { input } = buildContactInput(
+      ['משה לוי', 'ירושלים', 'מושב שפיר'],
+      ['displayName', 'city', 'country'],
+    );
+    expect(input?.city).toBe('ירושלים');
+    expect(input?.country).toBeNull();
+    expect(input?.notes).toContain('מושב שפיר');
   });
 
   it('keeps a mangled phone exactly as written', () => {
@@ -114,10 +187,7 @@ describe('buildContactInput', () => {
   });
 
   it('routes an organization column into the notes', () => {
-    const { input } = buildContactInput(
-      ['משה לוי', 'ישיבת מיר'],
-      ['displayName', 'organization'],
-    );
+    const { input } = buildContactInput(['משה לוי', 'ישיבת מיר'], ['displayName', 'organization']);
     expect(input?.notes).toBe('ארגון: ישיבת מיר');
   });
 
@@ -136,7 +206,7 @@ describe('buildImportPlan', () => {
     const plan = buildImportPlan(
       [
         ['אברהם כהן', '054-5550134'],
-        ['', '02-6521234'],
+        ['', ''],
         ['יעקב פרידמן', ''],
       ],
       ['displayName', 'phone'],
@@ -146,6 +216,6 @@ describe('buildImportPlan', () => {
       [2, false],
       [3, true],
     ]);
-    expect(plan[1]?.error).toContain('אין שם');
+    expect(plan[1]?.error).toContain('שורה ריקה');
   });
 });

@@ -798,7 +798,11 @@ export class MockRepository implements ContactsRepository {
         }
       }
     }
-    return [...pairs.values()].sort((a, b) => b.confidence - a.confidence).slice(0, limit);
+    // Strongest first; among equals, more independent signals first, so the
+    // near-certain pairs (same number and same name) are never cut by the limit.
+    return [...pairs.values()]
+      .sort((a, b) => b.confidence - a.confidence || b.reasons.length - a.reasons.length)
+      .slice(0, limit);
   }
 
   async mergeContacts(keepId: Ulid, mergeId: Ulid): Promise<ContactWithRelations> {

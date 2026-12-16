@@ -11,7 +11,9 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -21,6 +23,7 @@
   },
   "dependencies": {
     "@yanuka/types": "workspace:*",
+    "fflate": "^0.8.4",
     "libphonenumber-js": "^1.12.28",
     "ulid": "^3.0.1"
   },

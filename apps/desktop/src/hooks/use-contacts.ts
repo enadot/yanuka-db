@@ -252,6 +252,11 @@ export function useImportContacts() {
   const invalidate = useInvalidateContacts();
   return {
     create: (input: ContactInput) => repository.createContact(input),
+    /** The tag of that name, created if it does not exist yet. */
+    ensureTag: async (name: string) => {
+      const existing = (await repository.listTags()).find((tag) => tag.name === name);
+      return existing ?? repository.createTag({ name, color: null, description: null });
+    },
     invalidate,
   };
 }

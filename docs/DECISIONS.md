@@ -257,6 +257,13 @@ OCR import stays deferred: it needs a model or a service, and both collide
 with the offline constraint. The mapping layer is the contained seam it will
 slot into.
 
+Addendum (0.12.0) — Excel import. An .xlsx is read directly (a small
+zip+XML reader over `fflate`, no spreadsheet library), each worksheet with its
+own mapping, and each contact is tagged with its sheet's name. A row with no
+name but any other detail is kept as `ללא שם · <trade/role/city/number>`
+instead of being reported as a failure: under מידע לא הולך לאיבוד, a number
+with no name is still a record. Drop-down placeholders (`לא ידוע`) are empty.
+
 ## ADR-027 — Duplicate detection is whole-database; merge is lossless by rule
 
 Follows directly from CSV import (ADR-026): an archive assembled from several
