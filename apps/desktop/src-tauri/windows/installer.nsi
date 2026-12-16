@@ -486,16 +486,7 @@ Var ModernLaunch
 ; bar's close button still works.
 Function ModernGuiInit
   SetCtlColors $HWNDPARENT "${MODERN_TEXT}" "${MODERN_BG}"
-  ${ForEach} $0 1028 1039 + 1
-    GetDlgItem $1 $HWNDPARENT $0
-    ${IfThen} $1 <> 0 ${|} ShowWindow $1 ${SW_HIDE} ${|}
-  ${Next}
-  ${ForEach} $0 1 3 + 1
-    GetDlgItem $1 $HWNDPARENT $0
-    ShowWindow $1 ${SW_HIDE}
-  ${Next}
-  GetDlgItem $1 $HWNDPARENT 1256
-  ShowWindow $1 ${SW_HIDE}
+  Call ModernHideChrome
 
   System::Call "*(i, i, i, i) p .r2"
   System::Call "user32::GetClientRect(p $HWNDPARENT, p r2)"
@@ -511,6 +502,27 @@ Function ModernGuiInit
 
   InitPluginsDir
   File "/oname=$PLUGINSDIR\modern-logo.ico" "${INSTALLERICON}"
+FunctionEnd
+
+; Hide everything MUI draws around the page: header strip and its image
+; (1034-1039, 1046), branding (1028, 1256), separator lines and the
+; Back/Next/Cancel buttons (3/1/2). NSIS shows the buttons again on every
+; page change, so each page calls this.
+Function ModernHideChrome
+  Push $0
+  Push $1
+  ${ForEach} $0 1028 1046 + 1
+    GetDlgItem $1 $HWNDPARENT $0
+    ${IfThen} $1 <> 0 ${|} ShowWindow $1 ${SW_HIDE} ${|}
+  ${Next}
+  ${ForEach} $0 1 3 + 1
+    GetDlgItem $1 $HWNDPARENT $0
+    ShowWindow $1 ${SW_HIDE}
+  ${Next}
+  GetDlgItem $1 $HWNDPARENT 1256
+  ShowWindow $1 ${SW_HIDE}
+  Pop $1
+  Pop $0
 FunctionEnd
 
 ; Fill a static control with the logo at the control's own pixel size.
@@ -533,10 +545,23 @@ Function ModernSetLogo
   Pop $0
 FunctionEnd
 
+; Replace a static control's type bits (SS_LEFT/SS_CENTER/SS_RIGHT/SS_ICON
+; share the low 5 bits) and add flags. OR-ing SS_CENTER onto an RTL label,
+; which nsDialogs makes SS_RIGHT, would turn it into SS_ICON: a blank label.
+!macro ModernSetStaticStyle hwnd type flags
+  System::Call "user32::GetWindowLongW(p ${hwnd}, i ${GWL_STYLE}) i .s"
+  Exch $9
+  IntOp $9 $9 & 0xFFFFFFE0 ; not 0x1F (IntOp has no "~literal")
+  IntOp $9 $9 | ${type}
+  IntOp $9 $9 | ${flags}
+  System::Call "user32::SetWindowLongW(p ${hwnd}, i ${GWL_STYLE}, i r9)"
+  Pop $9
+!macroend
+
 !macro ModernLabel x y w h text color font extraStyle
   ${NSD_CreateLabel} ${x} ${y} ${w} ${h} "${text}"
   Pop $0
-  ${NSD_AddStyle} $0 ${SS_CENTER}|${extraStyle}
+  !insertmacro ModernSetStaticStyle $0 ${SS_CENTER} ${extraStyle}
   SetCtlColors $0 "${color}" "${MODERN_BG}"
   SendMessage $0 ${WM_SETFONT} ${font} 1
 !macroend
@@ -545,7 +570,7 @@ FunctionEnd
 !macro ModernButton x y w h text onClick
   ${NSD_CreateLabel} ${x} ${y} ${w} ${h} "${text}"
   Pop $0
-  ${NSD_AddStyle} $0 ${SS_CENTER}|${SS_CENTERIMAGE}|${SS_NOTIFY}
+  !insertmacro ModernSetStaticStyle $0 ${SS_CENTER} ${SS_CENTERIMAGE}|${SS_NOTIFY}
   SetCtlColors $0 "${MODERN_ON_GOLD}" "${MODERN_GOLD}"
   SendMessage $0 ${WM_SETFONT} $ModernFontButton 1
   ${NSD_OnClick} $0 ${onClick}
@@ -568,6 +593,7 @@ FunctionEnd
   ${EndIf}
   ${IfThen} $(^RTL) = 1 ${|} nsDialogs::SetRTL $(^RTL) ${|}
   SetCtlColors $ModernDialog "${MODERN_TEXT}" "${MODERN_BG}"
+  Call ModernHideChrome
 !macroend
 
 ; 1. Welcome: logo, name, one line on what it is, the Install button, and
@@ -576,19 +602,22 @@ Function ModernWelcomePage
   ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
   !insertmacro ModernNewPage
 
-  !insertmacro ModernLogo 0 14u 100% 84u
-  !insertmacro ModernLabel 0 104u 100% 22u "${PRODUCTNAME}" "${MODERN_TEXT}" $ModernFontTitle 0
-  !insertmacro ModernLabel 10% 128u 80% 12u "$(modernTagline)" "${MODERN_MUTED}" $ModernFontBody 0
+  ${NSD_CreateLabel} 6u 5u 40% 10u "$(modernVersion)"
+  Pop $0
+  SetCtlColors $0 "${MODERN_MUTED}" "${MODERN_BG}"
+  SendMessage $0 ${WM_SETFONT} $ModernFontSmall 1
 
-  !insertmacro ModernButton 30% 156u 40% 24u "$(modernInstall)" ModernWelcomeInstall
+  !insertmacro ModernLogo 0 12u 100% 78u
+  !insertmacro ModernLabel 0 96u 100% 22u "${PRODUCTNAME}" "${MODERN_TEXT}" $ModernFontTitle 0
+  !insertmacro ModernLabel 10% 120u 80% 12u "$(modernTagline)" "${MODERN_MUTED}" $ModernFontBody 0
+
+  !insertmacro ModernButton 30% 144u 40% 24u "$(modernInstall)" ModernWelcomeInstall
   ${NSD_SetFocus} $0
 
-  !insertmacro ModernLabel 5% 194u 90% 10u "$(modernInstallTo) $INSTDIR" "${MODERN_MUTED}" $ModernFontSmall ${SS_PATHELLIPSIS}
+  !insertmacro ModernLabel 5% 180u 90% 10u "$(modernInstallTo) $INSTDIR" "${MODERN_MUTED}" $ModernFontSmall ${SS_PATHELLIPSIS}
   StrCpy $ModernPathLabel $0
-  !insertmacro ModernLabel 40% 205u 20% 10u "$(modernChangeFolder)" "${MODERN_GOLD}" $ModernFontSmall ${SS_NOTIFY}
+  !insertmacro ModernLabel 40% 191u 20% 10u "$(modernChangeFolder)" "${MODERN_GOLD}" $ModernFontSmall ${SS_NOTIFY}
   ${NSD_OnClick} $0 ModernWelcomeChangeFolder
-
-  !insertmacro ModernLabel 0 -14u 100% 10u "$(modernVersion)" "${MODERN_MUTED}" $ModernFontSmall 0
 
   nsDialogs::Show
 FunctionEnd
@@ -621,6 +650,7 @@ FunctionEnd
 ; 2. Progress: restyle MUI's instfiles page in place. Logo and title on top,
 ;    a slim gold progress bar, one status line; the details list is hidden.
 Function ModernInstFilesShow
+  Call ModernHideChrome
   FindWindow $R0 "#32770" "" $HWNDPARENT
   SetCtlColors $R0 "${MODERN_TEXT}" "${MODERN_BG}"
 
@@ -655,7 +685,9 @@ Function ModernInstFilesShow
   IntOp $R5 $R5 + $1
   IntOp $2 40 * $R3
   IntOp $2 $2 / 96
-  System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "$(modernInstalling)", i ${WS_CHILD}|${WS_VISIBLE}|${SS_CENTER}, i 0, i R5, i R1, i r2, p R0, p 0, p 0, p 0) p .r0'
+  StrCpy $3 0
+  ${IfThen} $(^RTL) = 1 ${|} StrCpy $3 0x2000 ${|} ; WS_EX_RTLREADING
+  System::Call 'user32::CreateWindowExW(i r3, w "STATIC", w "$(modernInstalling)", i ${WS_CHILD}|${WS_VISIBLE}|${SS_CENTER}, i 0, i R5, i R1, i r2, p R0, p 0, p 0, p 0) p .r0'
   SetCtlColors $0 "${MODERN_TEXT}" "${MODERN_BG}"
   SendMessage $0 ${WM_SETFONT} $ModernFontTitle 1
 
@@ -676,8 +708,7 @@ Function ModernInstFilesShow
   SendMessage $0 ${PBM_SETBARCOLOR} 0 ${MODERN_GOLD_COLORREF}
   SendMessage $0 ${PBM_SETBKCOLOR} 0 ${MODERN_TRACK_COLORREF}
   System::Call "user32::GetWindowLongW(p r0, i ${GWL_EXSTYLE}) i .r3"
-  IntOp $3 $3 & ~${WS_EX_CLIENTEDGE}
-  IntOp $3 $3 & ~${WS_EX_STATICEDGE}
+  IntOp $3 $3 & 0xFFFDFDFF ; drop WS_EX_CLIENTEDGE (0x200) and WS_EX_STATICEDGE (0x20000)
   System::Call "user32::SetWindowLongW(p r0, i ${GWL_EXSTYLE}, i r3)"
   System::Call "user32::SetWindowPos(p r0, p 0, i 0, i 0, i 0, i 0, i 0x37)" ; SWP_FRAMECHANGED|NOMOVE|NOSIZE|NOZORDER|NOACTIVATE
 
@@ -692,7 +723,7 @@ Function ModernInstFilesShow
   System::Call "user32::MoveWindow(p r0, i r1, i R5, i R6, i r2, i 1)"
   SetCtlColors $0 "${MODERN_MUTED}" "${MODERN_BG}"
   SendMessage $0 ${WM_SETFONT} $ModernFontSmall 1
-  ${NSD_AddStyle} $0 ${SS_CENTER}|${SS_PATHELLIPSIS}
+  !insertmacro ModernSetStaticStyle $0 ${SS_CENTER} ${SS_PATHELLIPSIS}
 FunctionEnd
 
 ; 3. Finish: done message, "Open" button, and a quiet "Close" link.
@@ -700,13 +731,13 @@ Function ModernFinishPage
   ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
   !insertmacro ModernNewPage
 
-  !insertmacro ModernLogo 0 14u 100% 84u
-  !insertmacro ModernLabel 0 104u 100% 22u "$(modernDoneTitle)" "${MODERN_TEXT}" $ModernFontTitle 0
-  !insertmacro ModernLabel 10% 128u 80% 12u "$(modernDoneText)" "${MODERN_MUTED}" $ModernFontBody 0
+  !insertmacro ModernLogo 0 12u 100% 78u
+  !insertmacro ModernLabel 0 96u 100% 22u "$(modernDoneTitle)" "${MODERN_TEXT}" $ModernFontTitle 0
+  !insertmacro ModernLabel 5% 120u 90% 12u "$(modernDoneText)" "${MODERN_MUTED}" $ModernFontBody 0
 
-  !insertmacro ModernButton 30% 156u 40% 24u "$(modernLaunch)" ModernFinishLaunch
+  !insertmacro ModernButton 30% 144u 40% 24u "$(modernLaunch)" ModernFinishLaunch
   ${NSD_SetFocus} $0
-  !insertmacro ModernLabel 40% 190u 20% 10u "$(modernClose)" "${MODERN_GOLD}" $ModernFontSmall ${SS_NOTIFY}
+  !insertmacro ModernLabel 40% 178u 20% 10u "$(modernClose)" "${MODERN_GOLD}" $ModernFontSmall ${SS_NOTIFY}
   ${NSD_OnClick} $0 ModernFinishClose
 
   nsDialogs::Show
