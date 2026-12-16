@@ -27,7 +27,8 @@ const nsis = conf.bundle.windows.nsis;
 // any installed copy is older.
 const stub = (text) => text.replace(/nsis_tauri_utils::(\w+)[^\n]*/g, 'Push 1 ; preview stub: $1');
 
-let s = readFileSync(join(tauri, nsis.template), 'utf8');
+// Windows checkouts may have CRLF line endings; the patterns below expect LF.
+let s = readFileSync(join(tauri, nsis.template), 'utf8').replace(/\r\n/g, '\n');
 s = s.replace(
   /\{\{#each languages\}\}[\s\S]*?\{\{\/each\}\}/,
   nsis.languages.map((l) => `!insertmacro MUI_LANGUAGE "${l}"`).join('\n'),
