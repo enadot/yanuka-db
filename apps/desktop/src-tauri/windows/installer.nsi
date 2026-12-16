@@ -648,7 +648,7 @@ Function ModernWelcomeLeave
 FunctionEnd
 
 ; 2. Progress: restyle MUI's instfiles page in place. Logo and title on top,
-;    a slim gold progress bar, one status line; the details list is hidden.
+;    a slim gold progress bar; the status line and details list are hidden.
 Function ModernInstFilesShow
   Call ModernHideChrome
   FindWindow $R0 "#32770" "" $HWNDPARENT
@@ -712,18 +712,9 @@ Function ModernInstFilesShow
   System::Call "user32::SetWindowLongW(p r0, i ${GWL_EXSTYLE}, i r3)"
   System::Call "user32::SetWindowPos(p r0, p 0, i 0, i 0, i 0, i 0, i 0x37)" ; SWP_FRAMECHANGED|NOMOVE|NOSIZE|NOZORDER|NOACTIVATE
 
-  ; status line under the bar, same width
-  IntOp $R5 $R5 + $2
-  IntOp $2 12 * $R3
-  IntOp $2 $2 / 96
-  IntOp $R5 $R5 + $2
-  IntOp $2 22 * $R3
-  IntOp $2 $2 / 96
+  ; MUI's status line ("Extract: ...") is file-by-file noise; the bar says it.
   GetDlgItem $0 $R0 1006
-  System::Call "user32::MoveWindow(p r0, i r1, i R5, i R6, i r2, i 1)"
-  SetCtlColors $0 "${MODERN_MUTED}" "${MODERN_BG}"
-  SendMessage $0 ${WM_SETFONT} $ModernFontSmall 1
-  !insertmacro ModernSetStaticStyle $0 ${SS_CENTER} ${SS_PATHELLIPSIS}
+  ShowWindow $0 ${SW_HIDE}
 FunctionEnd
 
 ; 3. Finish: done message, "Open" button, and a quiet "Close" link.
