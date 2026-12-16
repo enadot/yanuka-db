@@ -252,6 +252,22 @@ export function useImportContacts() {
   const invalidate = useInvalidateContacts();
   return {
     create: (input: ContactInput) => repository.createContact(input),
+    /**
+     * Contacts already in the database that share a phone number with this
+     * row (the same last-7-digits rule as the duplicate warning). Name-only
+     * matches are deliberately left out: a common name is not a duplicate.
+     */
+    findExisting: async (input: ContactInput) => {
+      if (input.phones.length === 0) return [];
+      const found = await repository.findDuplicates({ displayName: '', phones: input.phones });
+      const seen = new Set<string>();
+      return found
+        .filter((candidate) => candidate.reasons.includes('אותו מספר טלפון'))
+        .map((candidate) => candidate.contact)
+        .filter((contact) => (seen.has(contact.id) ? false : (seen.add(contact.id), true)));
+    },
+    /** Merge a just-created row into the contact that already existed. */
+    mergeInto: (keepId: Ulid, mergeId: Ulid) => repository.mergeContacts(keepId, mergeId),
     /** The tag of that name, created if it does not exist yet. */
     ensureTag: async (name: string) => {
       const existing = (await repository.listTags()).find((tag) => tag.name === name);
