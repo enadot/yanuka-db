@@ -54,6 +54,15 @@ jobs:
       - name: Fetch the semantic model
         uses: ./.github/actions/semantic-model
 
+      # ort-sys links the ONNX Runtime DLLs beside the binaries in
+      # target/release, target/release/examples and target/release/deps. On
+      # runner images where symlinks are allowed it links into all three, and
+      # panics ("The system cannot find the path specified") when a fresh
+      # target has no examples/ yet. Creating the folders first avoids it.
+      - name: Prepare the folders ort-sys links its DLLs into
+        shell: bash
+        run: mkdir -p target/release/examples target/release/deps
+
       - run: pnpm --filter @yanuka/desktop tauri build
 
       # The sync server for Windows rides along (ADR-039): the same
