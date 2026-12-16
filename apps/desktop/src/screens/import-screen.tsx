@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, FileUp, TriangleAlert, Upload } from 'lucide-react';
 import {
@@ -50,8 +50,24 @@ interface LoadedFile {
   sources: ImportSource[];
 }
 
+/** What to do with a row whose phone number is already in the database. */
+type ExistingMode = 'skip' | 'merge' | 'import';
+
+const EXISTING_MODE_LABELS: Record<ExistingMode, string> = {
+  skip: 'לדלג עליהם',
+  merge: 'למזג לתוך הקיים',
+  import: 'לייבא בכל זאת',
+};
+
+/** A row matched to existing contacts, keyed `${sourceIndex}:${row}`. */
+type ExistingMatches = Map<string, Array<{ id: string; displayName: string }>>;
+
+const rowKey = (sourceIndex: number, row: number) => `${sourceIndex}:${row}`;
+
 interface ImportOutcome {
   created: number;
+  skipped: number;
+  merged: number;
   failures: Array<{ sheet: string | null; row: number; name: string; error: string }>;
 }
 
@@ -78,6 +94,12 @@ const looksLikeContacts = (mapping: ImportTarget[]) =>
  * sheet gets its own mapping and checkbox, and every contact imported from a
  * sheet is tagged with the sheet's name ("תומכים, חו\"ל"), so the division
  * the old workbook kept survives as a tag that search and categories can use.
+ *
+ * Before anything is written, every row with a phone number is checked
+ * against the database. Rows whose number is already saved are counted, and
+ * the user chooses: skip them (the default, so importing the same file twice
+ * changes nothing), merge them into the existing contact (lossless, via the
+ * same merge as the duplicates screen), or import them anyway.
  */
 export function ImportScreen() {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -86,6 +108,14 @@ export function ImportScreen() {
   const [progress, setProgress] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
   const importContacts = useImportContacts();
+  // The lookup result is stored with the plan it was computed for, so a
+  // stale result is never shown for a changed plan (and nothing is reset
+  // synchronously inside the effect).
+  const [lookup, setLookup] = useState<{ for: unknown; found: ExistingMatches } | null>(null);
+  const [checking, setChecking] = useState<{ for: unknown; checked: number; of: number } | null>(
+    null,
+  );
+  const [existingMode, setExistingMode] = useState<ExistingMode>('skip');
 
   const plans = useMemo(
     () =>
@@ -112,6 +142,53 @@ export function ImportScreen() {
     0,
   );
   const skippedCount = total - importableCount;
+
+  // Check every importable row against the database whenever the plan
+  // changes (a new file, a sheet ticked, a column remapped).
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const found: ExistingMatches = new Map();
+      const jobs = plans.flatMap((plan, sourceIndex) =>
+        plan.filter((row) => row.input !== null).map((row) => ({ sourceIndex, row })),
+      );
+      let next = 0;
+      let checked = 0;
+      // A few lookups in flight at once: each is a small indexed query, and
+      // a thousand-row archive should be checked in seconds, not minutes.
+      const worker = async () => {
+        while (!cancelled && next < jobs.length) {
+          const { sourceIndex, row } = jobs[next++]!;
+          try {
+            const matches = await importContacts.findExisting(row.input!);
+            if (matches.length > 0) {
+              found.set(
+                rowKey(sourceIndex, row.row),
+                matches.map((contact) => ({ id: contact.id, displayName: contact.displayName })),
+              );
+            }
+          } catch {
+            // A failed lookup only means the row is not flagged.
+          }
+          checked += 1;
+          if (checked % 50 === 0 && !cancelled)
+            setChecking({ for: plans, checked, of: jobs.length });
+        }
+      };
+      await Promise.all(Array.from({ length: 8 }, worker));
+      if (cancelled) return;
+      if (!cancelled) setLookup({ for: plans, found });
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // `importContacts` is a fresh object each render; the plan is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plans]);
+
+  const existing = lookup && lookup.for === plans ? lookup.found : null;
+  const existingCount = existing?.size ?? 0;
+  const toWriteCount = existingMode === 'skip' ? importableCount - existingCount : importableCount;
 
   const updateSource = (index: number, change: (source: ImportSource) => ImportSource) =>
     setFile((current) =>
@@ -172,6 +249,8 @@ export function ImportScreen() {
     setProgress(0);
     const failures: ImportOutcome['failures'] = [];
     let created = 0;
+    let skipped = 0;
+    let merged = 0;
     let done = 0;
     for (const [index, source] of file.sources.entries()) {
       const plan = plans[index] ?? [];
@@ -186,7 +265,19 @@ export function ImportScreen() {
       }
       for (const row of plan) {
         try {
-          if (row.input) {
+          const matches = existing?.get(rowKey(index, row.row));
+          if (row.input && matches && existingMode === 'skip') {
+            skipped += 1;
+          } else if (row.input && matches && existingMode === 'merge') {
+            // Create, then merge into the existing contact: the same lossless
+            // merge as the duplicates screen, so nothing in the row is lost.
+            const fresh = await importContacts.create({
+              ...row.input,
+              tagIds: [...row.input.tagIds, ...tagIds],
+            });
+            await importContacts.mergeInto(matches[0]!.id, fresh.id);
+            merged += 1;
+          } else if (row.input) {
             await importContacts.create({ ...row.input, tagIds: [...row.input.tagIds, ...tagIds] });
             created += 1;
           } else {
@@ -205,7 +296,7 @@ export function ImportScreen() {
       }
     }
     importContacts.invalidate();
-    setOutcome({ created, failures });
+    setOutcome({ created, skipped, merged, failures });
     setProgress(null);
   };
 
@@ -304,12 +395,16 @@ export function ImportScreen() {
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 onClick={() => void runImport()}
-                disabled={importableCount === 0 || progress !== null}
+                disabled={toWriteCount === 0 || existing === null || progress !== null}
                 data-testid="run-import"
               >
                 {progress !== null
                   ? `מייבא… ${progress} / ${total}`
-                  : `ייבוא ${importableCount} אנשי קשר`}
+                  : existing === null
+                    ? checking && checking.for === plans
+                      ? `בודק מול המאגר… ${checking.checked} / ${checking.of}`
+                      : 'בודק מול המאגר…'
+                    : `ייבוא ${toWriteCount} אנשי קשר`}
               </Button>
               {placeholderCount > 0 ? (
                 <Badge variant="secondary">
@@ -320,6 +415,44 @@ export function ImportScreen() {
                 <Badge variant="secondary">{skippedCount} שורות ריקות ידווחו בסיכום</Badge>
               ) : null}
             </div>
+          ) : null}
+
+          {file && existingCount > 0 ? (
+            <Alert data-testid="existing-notice">
+              <TriangleAlert className="size-4" aria-hidden />
+              <AlertDescription className="space-y-3">
+                <p>
+                  <strong className="numeric">{existingCount}</strong> שורות בקובץ הן של אנשי קשר
+                  שכבר שמורים במאגר (אותו מספר טלפון).
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm">מה לעשות איתם?</span>
+                  <Select
+                    value={existingMode}
+                    onValueChange={(value) => setExistingMode(value as ExistingMode)}
+                    disabled={progress !== null}
+                  >
+                    <SelectTrigger className="w-48" data-testid="existing-mode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(Object.keys(EXISTING_MODE_LABELS) as ExistingMode[]).map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {EXISTING_MODE_LABELS[mode]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {existingMode === 'skip'
+                    ? 'הם לא ייובאו. כך ייבוא חוזר של אותו קובץ לא יוצר כפילויות.'
+                    : existingMode === 'merge'
+                      ? 'הפרטים מהקובץ יתווספו לאיש הקשר הקיים. שום מידע לא נמחק; שדות סותרים נשמרים בהערות.'
+                      : 'ייווצרו כאנשי קשר חדשים, ויופיעו אחר כך במסך הכפילויות.'}
+                </p>
+              </AlertDescription>
+            </Alert>
           ) : null}
         </>
       )}
@@ -339,6 +472,18 @@ function ImportSummary({ outcome, onRestart }: { outcome: ImportOutcome; onResta
       <CardContent className="space-y-4">
         <p className="text-sm">
           נוצרו <strong className="numeric">{outcome.created}</strong> אנשי קשר.
+          {outcome.merged > 0 ? (
+            <>
+              {' '}
+              <strong className="numeric">{outcome.merged}</strong> מוזגו לאנשי קשר קיימים.
+            </>
+          ) : null}
+          {outcome.skipped > 0 ? (
+            <>
+              {' '}
+              <strong className="numeric">{outcome.skipped}</strong> דולגו כי כבר קיימים במאגר.
+            </>
+          ) : null}
           {outcome.failures.length > 0 ? (
             <>
               {' '}
