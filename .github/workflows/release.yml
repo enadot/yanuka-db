@@ -54,14 +54,16 @@ jobs:
       - name: Fetch the semantic model
         uses: ./.github/actions/semantic-model
 
-      # ort-sys links the ONNX Runtime DLLs beside the binaries in
-      # target/release, target/release/examples and target/release/deps. On
-      # runner images where symlinks are allowed it links into all three, and
-      # panics ("The system cannot find the path specified") when a fresh
-      # target has no examples/ yet. Creating the folders first avoids it.
-      - name: Prepare the folders ort-sys links its DLLs into
+      # ort-sys copies the ONNX Runtime DLLs into three folders it derives
+      # from OUT_DIR (`<dir>`, `<dir>/examples`, `<dir>/deps`). Since Rust
+      # 1.100 the build-script folder is one level deeper, so `<dir>` lands on
+      # target/release/build, whose examples/ does not exist, and the copy
+      # panics ("The system cannot find the path specified"). Creating the
+      # folders lets the build finish; the installed app takes DirectML.dll
+      # from Windows itself, so where these dev copies land does not matter.
+      - name: Prepare the folders ort-sys copies its DLLs into
         shell: bash
-        run: mkdir -p target/release/examples target/release/deps
+        run: mkdir -p target/release/build/examples target/release/build/deps target/release/examples
 
       - run: pnpm --filter @yanuka/desktop tauri build
 
