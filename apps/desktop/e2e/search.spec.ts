@@ -75,7 +75,10 @@ test('facets narrow the result set', async ({ page }) => {
 test('opens a contact and shows its relationships', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('textbox', { name: 'חיפוש אנשי קשר' }).fill('ישראל סופר');
-  await page.getByRole('link', { name: /ישראל סופר/ }).first().click();
+  await page
+    .getByRole('link', { name: /ישראל סופר/ })
+    .first()
+    .click();
 
   await expect(page.getByRole('heading', { name: /ישראל סופר/ })).toBeVisible();
   await expect(page.getByText('דרכי התקשרות')).toBeVisible();
@@ -118,9 +121,26 @@ test('the new contact form requires only a name', async ({ page }) => {
 test('warns about a duplicate phone number before saving', async ({ page }) => {
   await page.goto('/#/contacts/new');
 
-  await page.getByLabel('שם מלא *').fill('שם אחר לגמרי');
-  await page.getByRole('button', { name: 'הוספת מספר' }).click();
-  await page.getByRole('textbox', { name: 'מספר' }).fill('054-555-0134');
+  // The number is the first field, focused, and checked before a name exists.
+  const number = page.getByRole('textbox', { name: 'מספר' });
+  await expect(number).toBeFocused();
+  await number.fill('+972 54 555 0134');
 
-  await expect(page.getByText('ייתכן שאיש הקשר כבר קיים')).toBeVisible();
+  const notice = page.getByTestId('phone-duplicate-notice');
+  await expect(notice).toContainText('ייתכן שהמספר הזה כבר קיים במערכת');
+  await expect(notice).toContainText('האם התכוונת ל');
+
+  await notice.getByRole('link', { name: 'כן, מעבר לאיש הקשר' }).first().click();
+  await expect(page).toHaveURL(/#\/contacts\/[0-9A-Z]+$/);
+});
+
+test('a phone match can be dismissed as a different person', async ({ page }) => {
+  await page.goto('/#/contacts/new');
+  await page.getByRole('textbox', { name: 'מספר' }).fill('054-555-0134');
+  const notice = page.getByTestId('phone-duplicate-notice');
+  await expect(notice).toBeVisible();
+  for (const button of await notice.getByRole('button', { name: /הוא אדם אחר/ }).all()) {
+    await button.click();
+  }
+  await expect(notice).toHaveCount(0);
 });

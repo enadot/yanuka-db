@@ -278,6 +278,16 @@ merged contact is soft-deleted with its complete prior state in the mutation
 log. The same semantics are implemented in MockRepository and pinned by the
 repository contract tests, so the browser build behaves like the desktop.
 
+Addendum — one-click cleanup and phone-first entry. "ניקוי אוטומטי" on the
+duplicates screen merges, after one confirmation, only pairs with an
+identical name *and* a shared phone or email (`planDuplicateCleanup`); either
+signal alone stays a manual decision, because a shared number is often a
+family's home line and a shared name is common. Chains fold into one record,
+keeping the favorite, then the richest, then the oldest. The new-contact form
+opens on the phone field, and a number that matches a saved one shows "האם
+התכוונת ל…?" with the existing contact beside the field, before a name is
+typed. It warns and never blocks.
+
 ## ADR-028 — Daily rotating backups and a round-tripping CSV export
 
 The archive exists as one SQLite file on one frequently-offline machine, with

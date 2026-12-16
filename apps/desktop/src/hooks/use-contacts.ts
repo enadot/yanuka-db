@@ -274,6 +274,19 @@ export function useMergeContacts() {
   });
 }
 
+/**
+ * Bulk-merge surface for the one-click duplicate cleanup: merges run one at a
+ * time through `merge`, and `invalidate` runs once at the end, as with import.
+ */
+export function useBulkMerge() {
+  const repository = useRepository();
+  const invalidate = useInvalidateContacts();
+  return {
+    merge: (keepId: Ulid, mergeId: Ulid) => repository.mergeContacts(keepId, mergeId),
+    invalidate,
+  };
+}
+
 export function useCreateContact() {
   const repository = useRepository();
   const invalidate = useInvalidateContacts();
@@ -424,7 +437,15 @@ export function useSyncOverview() {
 function useInvalidateAfterSync() {
   const queryClient = useQueryClient();
   return () => {
-    for (const key of ['sync', 'stats', 'contacts', 'search', 'tags', 'categories', 'organizations']) {
+    for (const key of [
+      'sync',
+      'stats',
+      'contacts',
+      'search',
+      'tags',
+      'categories',
+      'organizations',
+    ]) {
       void queryClient.invalidateQueries({ queryKey: [key] });
     }
   };
