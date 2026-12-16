@@ -61,14 +61,3 @@ jobs:
           path: screenshots
           retention-days: 30
 
-      # TEMP (removed before merge): the artifact store is unreachable from the
-      # review sandbox, so print the images into the log as well.
-      - name: Dump screenshots to the log
-        if: always()
-        shell: pwsh
-        run: |
-          Get-ChildItem screenshots\*.png | ForEach-Object {
-            Write-Host "PNGBEGIN $($_.Name)"
-            [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host "PNGDATA $_" }
-            Write-Host "PNGEND"
-          }
